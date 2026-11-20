@@ -49,7 +49,9 @@ WORKDIR /app
 COPY deploy/docker/requirements-camera-${CAMERA}.txt deploy/docker/
 RUN case "$CAMERA_DEVICE" in \
       [Cc][Pp][Uu]|[Oo][Pp][Ee][Nn][Vv][Ii][Nn][Oo]) \
-        sed 's/^onnxruntime-gpu==1\.30\.0$/onnxruntime-openvino==1.23.0\nopenvino==2025.3.0/' \
+        sed -e 's/^onnxruntime-gpu==1\.30\.0$/onnxruntime-openvino==1.23.0\nopenvino==2025.3.0/' \
+            -e 's#^--extra-index-url https://download\.pytorch\.org/whl/cu130$#--extra-index-url https://download.pytorch.org/whl/cpu#' \
+            -e 's/^torch==\(.*\)+cu130$/torch==\1+cpu/' \
             deploy/docker/requirements-camera-${CAMERA}.txt > /tmp/requirements.txt ;; \
       *) \
         cp deploy/docker/requirements-camera-${CAMERA}.txt /tmp/requirements.txt ;; \

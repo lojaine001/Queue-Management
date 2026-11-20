@@ -4,7 +4,8 @@
 #   onnxruntime-gpu instead of onnxruntime-openvino + openvino (the CPU/OpenVINO image, CAMERA_DEVICE=cpu or
 #   openvino, keeps onnxruntime-openvino + openvino; `cpu` just runs its CPU provider)
 #   opencv-python-headless instead of opencv-python (no preview window in a container)
-#   torch from the CPU-only index: it is only imported, by the disabled OWLv2 detector
+#   torch: CUDA 13.0 build on the GPU image (matches the image's CUDA 13.0); Dockerfile.camera
+#   swaps it for the CPU-only build on the CPU/OpenVINO image
 onnx==1.21.0                     # 1.12 has no Python 3.12 build; only used to read the model's input size
 protobuf==7.36.2                 # what onnx 1.21 installs, pinned
 # CUDA 13.0 build (1.27+). Keep this line exactly as is: Dockerfile.camera swaps it for
@@ -20,5 +21,6 @@ PyYAML==6.0.3
 python-dotenv==1.2.2
 psycopg2-binary==2.9.11
 requests==2.33.1
---extra-index-url https://download.pytorch.org/whl/cpu
-torch==2.12.0+cpu
+# Keep these two lines exactly as is: Dockerfile.camera swaps cu130 for cpu on the CPU image.
+--extra-index-url https://download.pytorch.org/whl/cu130
+torch==2.12.0+cu130
