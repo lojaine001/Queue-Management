@@ -101,10 +101,22 @@ if (Test-Path $regFile) {
 
 # 5. RTSP Camera Ping
 Write-Host "`n--- Physical Camera Network Check ---" -ForegroundColor Cyan
-$cams = @(
-    @{ Name = "Entrance (192.168.169.1:554)"; IP = "192.168.169.1"; Port = 554 },
-    @{ Name = "Exit/Lanes (192.168.1.48:554)";  IP = "192.168.1.48";  Port = 554 }
-)
+# Addresses come from each camera's config.yml (ip_address: 'host:port/...'), so they
+# stay right when a camera moves.
+$cams = @()
+foreach ($cfg in @(
+    @{ Name = "Entrance";   Path = "Queue-Management-System-v2-main\Queue-Management-System-v2-main\config.yml" },
+    @{ Name = "Exit/Lanes"; Path = "Head-Detector\config.yml" }
+)) {
+    $cfgPath = Join-Path $rootDir $cfg.Path
+    $line = Get-Content $cfgPath -ErrorAction SilentlyContinue | Where-Object { $_ -match "^\s*ip_address\s*:" } | Select-Object -First 1
+    if ($line -match "ip_address\s*:\s*['""]?(?:[a-z]+://)?(?:[^@/'""]+@)?([^:/'""\s]+)(?::(\d+))?") {
+        $port = if ($Matches[2]) { [int]$Matches[2] } else { 554 }
+        $cams += @{ Name = "$($cfg.Name) ($($Matches[1]):$port)"; IP = $Matches[1]; Port = $port }
+    } else {
+        Write-Host "[!] $($cfg.Name): no ip_address in $($cfg.Path)" -ForegroundColor Yellow
+    }
+}
 foreach ($c in $cams) {
     $t = Test-NetConnection -ComputerName $c.IP -Port $c.Port -WarningAction SilentlyContinue
     if ($t.TcpTestSucceeded) {

@@ -2,7 +2,8 @@
 .SYNOPSIS
     Starts all IQMS platform services cleanly in the correct order with designated virtualenvs.
 .DESCRIPTION
-    1. Checks PostgreSQL service
+    Steps match the [n/8] numbers printed while it runs:
+    1. Checks PostgreSQL service, then the pre-flight checks (.env, API key, Caddy)
     2. Runs stop_all.ps1 to prevent port conflicts or duplicate runs
     3. Starts FastAPI (port 8000) as background daemon
     4. Starts Auto-Predict Scheduler (3m interval) and the Web Push alert checker as background daemons
@@ -10,9 +11,9 @@
     6. Builds IQMS-Web (npm run build) and serves it with Caddy on 127.0.0.1:3001
        (IQMS-Web\Caddyfile; /api is proxied to 8000, the dev server is never used)
     7. Starts the ngrok tunnel to Caddy on port 3001 (public URL)
-    8. Starts Pipeline A (Head-Detector / Checkout lanes) - View Img ON by default (visible window)
-    9. Starts Pipeline B (Queue-Management-v2 / Entrance) - View Img ON by default (visible window)
-   10. Performs health check on ports and endpoints
+    8. Starts Pipeline A (Head-Detector / Checkout lanes) and Pipeline B (Queue-Management-v2 /
+       Entrance) - View Img ON by default (visible windows)
+    Then waits for the ports and runs status_all.ps1.
 
     The tunnel domain defaults to wildfowl-agenda-curve.ngrok-free.dev; override it
     with the NGROK_DOMAIN environment variable.
@@ -132,7 +133,6 @@ function Start-ServiceProcess {
         foreach ($log in @($OutLog, $ErrLog)) {
             if (Test-Path $log) { Move-Item -Force $log ($log -replace '\.log$', '.prev.log') -ErrorAction SilentlyContinue }
         }
-        $argList = if ($Arguments) { $Arguments.Split(" ") } else { @() }
         $proc = Start-Process -FilePath $FilePath -ArgumentList $Arguments -WorkingDirectory $WorkingDir `
             -RedirectStandardOutput $OutLog -RedirectStandardError $ErrLog -WindowStyle Hidden -PassThru
         return $proc.Id

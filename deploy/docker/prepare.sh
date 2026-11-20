@@ -9,7 +9,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 QM=Queue-Management-System-v2-main/Queue-Management-System-v2-main
-dirs=(.runtime secrets Head-Detector/models Head-Detector/LOGs "$QM/models" "$QM/snapshots" "$QM/LOGs")
+dirs=(.runtime secrets Head-Detector/models Head-Detector/LOGs Fisheye-Detector/models Fisheye-Detector/LOGs
+      "$QM/models" "$QM/snapshots" "$QM/LOGs")
 
 mkdir -p "${dirs[@]}"
 if [ "$(id -u)" -eq 0 ]; then
