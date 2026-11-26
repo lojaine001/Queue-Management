@@ -3,6 +3,8 @@ from contextlib import closing
 from datetime import datetime, timezone
 import os
 from pathlib import Path
+import pickle
+import time
 import uuid
 from zoneinfo import ZoneInfo
 import numpy as np
@@ -10,7 +12,7 @@ import pandas as pd
 from prediction.arrival_calibration import calibration_status, factors, model_weights, target_definition
 from prediction.core import (BUCKET_MINUTES, DEFAULT_DWELL_MIN, DWELL_MIN_FLOOR, DWELL_MAX_CAP,
                              MAX_QUEUE_PER_LANE, MAX_WAIT_MIN, compute_wait_estimates, is_open)
-from prediction.dashboard_lstm import forecast_dwell
+from prediction.dashboard_lstm import forecast_dwell, load_state
 from prediction.dwell_models import _build_dashboard_dwell_model, _build_dashboard_dwell_lstm_model, _DWELL_FEAT
 from prediction.dwell_modifier import compute_dwell_modifier_from_recent
 from prediction.forecast_state import build_payload, waiting_backlog, finite, utc_stamp
@@ -19,6 +21,36 @@ from prediction.shared_forecast_store import connect, ensure_schema, read_settin
 
 STORE_TZ=os.getenv('STORE_TZ','Europe/Paris')
 APP=ROOT/'Queue-Management-System-v2-main'/'Queue-Management-System-v2-main'
+# Wait-time (dwell) models are trained at most this often and reused in between;
+# 0 restores training on every run.
+DWELL_MODEL_MAX_AGE_MIN=float(os.getenv('DWELL_MODEL_MAX_AGE_MIN',60))
+DWELL_MODEL_DIR=RUNTIME/'dwell_models'
+XGB_DWELL_FILE='xgb_dwell.pkl'
+
+
+def _cache_fresh(trained_at,key,saved_key,now=None,max_age_min=None):
+    max_age_min=DWELL_MODEL_MAX_AGE_MIN if max_age_min is None else max_age_min
+    if max_age_min<=0 or trained_at is None or saved_key!=key:return False
+    return 0<=(now if now is not None else time.time())-trained_at<max_age_min*60
+
+
+def _xgb_dwell_model(history,mode,days,folder=None):
+    """Saved XGBoost dwell model while fresh, otherwise train it and save it."""
+    folder=Path(folder or DWELL_MODEL_DIR);path=folder/XGB_DWELL_FILE;key={'mode':mode,'days':days}
+    if DWELL_MODEL_MAX_AGE_MIN>0 and path.exists():
+        try:
+            with path.open('rb') as stream:saved=pickle.load(stream)
+            if _cache_fresh(saved.get('trained_at'),key,saved.get('key')):
+                return saved['model'],{**saved['meta'],'status':'reused','trained_at':saved['trained_at']}
+        except Exception as exc:
+            print(f'[Shared wait] Saved XGBoost dwell model unreadable, retraining: {exc}',flush=True)
+    model,meta=_build_dashboard_dwell_model(history,mode)
+    if model is not None and DWELL_MODEL_MAX_AGE_MIN>0:
+        folder.mkdir(parents=True,exist_ok=True);trained_at=time.time()
+        tmp=folder/('tmp_'+XGB_DWELL_FILE)
+        with tmp.open('wb') as stream:pickle.dump(dict(model=model,meta=meta,key=key,trained_at=trained_at),stream)
+        os.replace(tmp,path);meta={**meta,'trained_at':trained_at}
+    return model,meta
 
 
 def prepare_arrivals(frame,config,calibration,entries_hour,model_version=None):
@@ -96,16 +128,22 @@ def refresh_wait_forecast(days=30):
             meta={};predictions={}
             for name in config['dwell_forecast_models']:
                 if name=='xgboost':
-                    model,meta[name]=_build_dashboard_dwell_model(history,config['dwell_model_mode'])
+                    model,meta[name]=_xgb_dwell_model(history,config['dwell_model_mode'],days)
                     if model is not None and not frame.empty:
                         stamps=frame['ds'];features=pd.DataFrame(dict(hour=stamps.dt.hour,minute_of_hour=stamps.dt.minute,day_of_week=stamps.dt.dayofweek,is_weekend=(stamps.dt.dayofweek>=5).astype(int)))
                         predictions[name]=model.predict(features[_DWELL_FEAT]).clip(DWELL_MIN_FLOOR,DWELL_MAX_CAP).tolist()
                 else:
                     model,meta[name]=_build_dashboard_dwell_lstm_model(history,config['dwell_model_mode'])
                     if model is not None and not frame.empty:
+                        key={'mode':config['dwell_model_mode'],'days':days,'seq_len':model['seq_len']}
+                        cache=DWELL_MODEL_DIR if DWELL_MODEL_MAX_AGE_MIN>0 else None
+                        saved=load_state(cache) if cache else {}
+                        reuse=_cache_fresh(saved.get('trained_at'),key,saved.get('cache_key'))
                         try:
-                            predictions[name]=forecast_dwell(model['history_values'],model['seq_len'],len(frame),int(os.getenv('DWELL_LSTM_EPOCHS',12)),DWELL_MIN_FLOOR,DWELL_MAX_CAP)
-                            meta[name]['status']='trained'
+                            predictions[name]=forecast_dwell(model['history_values'],model['seq_len'],len(frame),int(os.getenv('DWELL_LSTM_EPOCHS',12)),DWELL_MIN_FLOOR,DWELL_MAX_CAP,
+                                                             model_dir=cache,reuse=reuse,cache_key=key)
+                            trained_at=load_state(cache).get('trained_at') if cache else None
+                            meta[name].update(status='reused' if reuse and trained_at==saved.get('trained_at') else 'trained',trained_at=trained_at)
                         except (RuntimeError,TimeoutError) as exc:
                             meta[name].update(status='fallback',reason=str(exc))
                             print(f'[Shared wait] LSTM fallback: {exc}',flush=True)

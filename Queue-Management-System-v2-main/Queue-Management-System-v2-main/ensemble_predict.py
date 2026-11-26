@@ -84,6 +84,7 @@ from prediction.core import (  # noqa: E402
     is_open,
 )
 from prediction.pipeline import DB_CONFIG  # noqa: E402
+from prediction.retrain_window import model_is_fresh, parse_window  # noqa: E402
 
 STORE_TZ = os.getenv("STORE_TZ", "Europe/Paris")
 CHECKOUT_CAM_ID = os.getenv("CHECKOUT_CAM_ID", "Bosch_Camera_exit")
@@ -109,6 +110,11 @@ W_PROPHET           = float(os.getenv("W_PROPHET",          0.40))
 W_LSTM              = float(os.getenv("W_LSTM",             0.30))
 W_XGB               = float(os.getenv("W_XGB",             0.30))
 MODEL_MAX_AGE_HOURS = int(os.getenv("MODEL_MAX_AGE_HOURS",  24))
+# Arrival models retrain inside this nightly window (store time) instead of whenever
+# MODEL_MAX_AGE_HOURS runs out during shop hours. "off" restores the age-only rule.
+MODEL_RETRAIN_WINDOW = parse_window(os.getenv("MODEL_RETRAIN_WINDOW", "01:00-05:00"))
+# Safety net when the window was missed (server off at night): retrain at any time.
+MODEL_HARD_MAX_AGE_HOURS = int(os.getenv("MODEL_HARD_MAX_AGE_HOURS", 48))
 LSTM_OPENING_BLEND_MAX = float(os.getenv("LSTM_OPENING_BLEND_MAX", 0.85))
 LSTM_OPENING_BLEND_MIN = float(os.getenv("LSTM_OPENING_BLEND_MIN", 0.25))
 LSTM_OPENING_BLEND_MINUTES = int(os.getenv("LSTM_OPENING_BLEND_MINUTES", 60))
@@ -228,14 +234,13 @@ def _cache_allowed(paths, metadata, days, source, bootstrap, mode, force=False):
 
 def _models_are_fresh() -> bool:
     paths = [LSTM_PATH, SCALER_PATH, XGB_PATH, PROPHET_PATH]
-    if not all(os.path.exists(p) for p in paths):
-        return False
-    oldest = min(os.path.getmtime(p) for p in paths)
-    return (_time.time() - oldest) < MODEL_MAX_AGE_HOURS * 3600
+    return all(_path_is_fresh(p) for p in paths)
 
 
 def _path_is_fresh(path: Path) -> bool:
-    return os.path.exists(path) and (_time.time() - os.path.getmtime(path)) < MODEL_MAX_AGE_HOURS * 3600
+    return os.path.exists(path) and model_is_fresh(
+        os.path.getmtime(path), _time.time(), MODEL_MAX_AGE_HOURS,
+        MODEL_RETRAIN_WINDOW, MODEL_HARD_MAX_AGE_HOURS, STORE_TZ)
 
 
 def _load_json(path: Path) -> dict:
@@ -345,7 +350,9 @@ def run_ensemble_forecast(source: str = "REAL", bootstrap: bool = False, data_sp
         "[Config] "
         f"bucket={BUCKET_MINUTES}min forecast_steps={FORECAST_STEPS} "
         f"weights prophet={W_PROPHET:.2f} lstm={W_LSTM:.2f} xgb={W_XGB:.2f} "
-        f"model_max_age={MODEL_MAX_AGE_HOURS}h"
+        f"model_max_age={MODEL_MAX_AGE_HOURS}h "
+        f"retrain_window={'-'.join(t.strftime('%H:%M') for t in MODEL_RETRAIN_WINDOW) if MODEL_RETRAIN_WINDOW else 'off'} "
+        f"hard_max_age={MODEL_HARD_MAX_AGE_HOURS}h"
     )
     _log(
         "[Paths] "
