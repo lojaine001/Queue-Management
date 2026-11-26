@@ -58,6 +58,22 @@ import numpy as np
 
 LIVE_SNAP_DIR = Path(__file__).resolve().parent.parent / "Queue-Management-System-v2-main" / "Queue-Management-System-v2-main" / "snapshots"
 LIVE_SNAP_INTERVAL = 5.0
+# Clean frame (no overlays) for the web app's checkout picture, served by camera_snapshot.py.
+LIVE_CLEAN_SNAP = LIVE_SNAP_DIR / "latest_checkout_clean.jpg"
+
+
+def save_clean_snapshot(frame) -> None:
+    """Write via a temp file so the API never reads a half-written JPEG. Never stops detection."""
+    ok, buf = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 75])
+    if not ok:
+        return
+    tmp = LIVE_CLEAN_SNAP.with_suffix('.tmp')
+    try:
+        os.makedirs(str(LIVE_SNAP_DIR), exist_ok=True)
+        tmp.write_bytes(buf.tobytes())
+        os.replace(tmp, LIVE_CLEAN_SNAP)
+    except OSError:
+        pass  # e.g. Windows while the API reads the old file: the next interval retries
 import requests
 import argparse
 from datetime import datetime
@@ -621,6 +637,7 @@ def main():
     lane_last_active_ts: dict[int, float] = {}
     last_snapshot_time = 0.0
     last_live_snap_time = 0.0
+    last_clean_snap_time = 0.0
     last_caddy_frame_time = 0.0
     last_summary_time = time.time()
     SUMMARY_INTERVAL_MIN = 15
@@ -656,6 +673,9 @@ def main():
             im0 = cv2.resize(raw_frame, (640, 480))
             # Epoch time for the frame log (start_time may not be an epoch clock).
             frame_wall_ts = time.time()
+            if frame_wall_ts - last_clean_snap_time >= LIVE_SNAP_INTERVAL:
+                save_clean_snapshot(im0)  # before detect() draws anything
+                last_clean_snap_time = frame_wall_ts
 
             # Run fisheye detection on full resolution when configured, scaling boxes to 640x480
             use_full_res = bool(stored_config.get('detect_full_res', True)) and not getattr(head_model, '_pinto_style_graph', False)

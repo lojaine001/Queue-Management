@@ -23,19 +23,17 @@ def snapshot_checkout(request: Request, format: str = None):
             data = base64.b64encode(f.read()).decode()
         return {"image": f"data:image/jpeg;base64,{data}"}
 
-    result = camera_snapshot.get_snapshot()
+    result = camera_snapshot.get_snapshot(SNAP_DIR / camera_snapshot.CLEAN_SNAPSHOT_NAME)
     if result["bytes"] is None:
         raise HTTPException(status_code=503, detail="Checkout camera unavailable")
+    headers = {"ETag": result["etag"], "X-Snapshot-Age": str(round(result["age_seconds"], 1))}
     if request.headers.get("if-none-match") == result["etag"]:
-        return Response(status_code=304, headers={"ETag": result["etag"]})
+        # The age goes on the 304 too: an unchanged picture is how a stopped detector looks.
+        return Response(status_code=304, headers=headers)
     return Response(
         content=result["bytes"],
         media_type="image/jpeg",
-        headers={
-            "Cache-Control": "no-cache",
-            "ETag": result["etag"],
-            "X-Snapshot-Age": str(round(result["age_seconds"], 1)),
-        },
+        headers={"Cache-Control": "no-cache", **headers},
     )
 
 

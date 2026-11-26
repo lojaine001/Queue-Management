@@ -226,7 +226,10 @@ function useCheckoutSnapshot(apiUrl, intervalMs) {
         const headers = etagRef.current ? { 'If-None-Match': etagRef.current } : {};
         const resp = await fetch(`${apiUrl}/snapshot/checkout`, { headers });
         if (resp.status === 304) {
-          if (!cancelled) setState(prev => ({ ...prev, ageSec: 0, failed: false }));
+          // Same picture as before: keep it, but take the age from the server, so a
+          // stopped detector shows the "old picture" note instead of looking live.
+          const ageSec = parseFloat(resp.headers.get('X-Snapshot-Age') || '0');
+          if (!cancelled) setState(prev => ({ ...prev, ageSec, failed: false }));
           return;
         }
         if (!resp.ok) {

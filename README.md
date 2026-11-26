@@ -150,8 +150,10 @@ read it instead and ignore the root one. `start_all.ps1` refuses to start if it 
 - `DB_PASSWORD`: required. No program has a built-in password any more: the API, dashboard,
   push alerts and both cameras stop at startup with "DB_PASSWORD is not set" if it is missing,
   and `start_all.ps1` checks it before stopping anything.
-- `CHECKOUT_CAM_PASSWORD`, `VAPID_PRIVATE_KEY_PATH`.
-- The camera logins are in each `config.yml` (the code has no fallback password).
+- `VAPID_PRIVATE_KEY_PATH`.
+- The camera logins are in each `config.yml` (the code has no fallback password). The checkout
+  picture in the web app comes from the checkout detector's stream, so it needs no camera
+  settings of its own (`CHECKOUT_CAM_HOST`/`USER`/`PASSWORD` are no longer used).
 
 **CORS.** Browsers only let other websites call the API if they are listed in
 `CORS_ALLOWED_ORIGINS` in `.env` (comma-separated, e.g. `https://example.com`). It is empty by
