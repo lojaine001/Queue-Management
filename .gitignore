@@ -87,3 +87,6 @@ tools/bin/
 
 # Docker secrets (deploy/docker/README.md)
 secrets/
+
+# Zone editor backups (tools/zone_editor.py): config.yml.bak-<date>-<time>
+*.yml.bak-*

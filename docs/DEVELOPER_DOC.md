@@ -212,16 +212,16 @@ read frame
 
 ### 4.5 ROI tool
 
-Run `pick_zone.py` once to define the queue zone polygon on a live camera frame.
+`pick_zone.py` (in each camera folder) opens `tools/zone_editor.py`: it shows the saved zones on a
+live camera frame, lets you move or redraw them, and saves them into the config with a backup
+(checkout: `rois` lanes; entrance: zone `points`, `entry_line_points`, `mask_zones`).
 
 ```
 python pick_zone.py
 ```
 
-- Left-click adds points
-- `Z` undoes last point
-- `Enter` or `Space` prints the `points:` block to paste into `config.yml`
-- `Q` / `Esc` quits without saving
+Drag points to move them, `N` new zone, `Tab` next setting, `S` save, `Q` quit.
+How-to: [ZONE_EDITOR.md](ZONE_EDITOR.md).
 
 The polygon is closed automatically. Minimum 3 points required. The tip point used for inclusion testing is computed as:
 
@@ -996,9 +996,8 @@ pip install onnxruntime-gpu   # instead of onnxruntime
 ### 12.3 First run — Head-Detector
 
 ```bash
-# 1. Define your ROI zone (once)
+# 1. Define the lanes (once): saved into config.yml 'rois', see docs/ZONE_EDITOR.md
 python pick_zone.py
-# Paste the output into config.yml under the 'points' key
 
 # 2. Set active_lanes in config.yml to match your checkout layout (default: 2)
 

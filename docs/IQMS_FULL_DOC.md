@@ -227,7 +227,8 @@ read frame
 python pick_zone.py
 ```
 
-Left-click adds points, `Z` undoes, `Enter`/`Space` prints the `points:` block to paste into `config.yml`.
+Opens the zone editor: drag points to move them, `N` new zone, `S` saves into the config (with a
+backup). How-to: [ZONE_EDITOR.md](ZONE_EDITOR.md).
 
 ---
 

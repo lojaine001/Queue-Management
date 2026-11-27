@@ -105,13 +105,13 @@ If that still fails, recreate the virtualenv and reinstall from `requirements.tx
 
 ## ROI configuration
 
-Run once to define the queue zone polygon:
+To see and edit the lanes on the camera picture (saved straight into `config.yml` → `rois`):
 
 ```bash
 python pick_zone.py
 ```
 
-Left-click to add points, `Z` to undo, `Enter`/`Space` to print the `points:` block, paste into `config.yml`.
+Drag points to move them, `N` new lane, `S` save. Full how-to: [docs/ZONE_EDITOR.md](../docs/ZONE_EDITOR.md).
 
 ## Run
 
