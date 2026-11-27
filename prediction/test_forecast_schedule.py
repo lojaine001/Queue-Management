@@ -1,6 +1,7 @@
 """Nightly arrival retraining window and hourly reuse of the wait-time (dwell) models."""
 from datetime import datetime, time
 import importlib.util
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -114,6 +115,73 @@ class DwellLstmReuseTests(unittest.TestCase):
             # A different sequence length cannot use the saved model: it retrains.
             _train_and_predict({**base, "seq_len": 6, "reuse": True})
             self.assertEqual(load_state(tmp)["seq_len"], 6)
+
+
+@unittest.skipUnless(importlib.util.find_spec("tensorflow") and importlib.util.find_spec("onnxruntime")
+                     and importlib.util.find_spec("onnx"), "tensorflow / onnx / onnxruntime not installed")
+class DwellLstmOnnxTests(unittest.TestCase):
+    """The reused wait-time LSTM runs with ONNX Runtime, same numbers as TensorFlow."""
+    values = [2.0 + (i % 7) * 0.3 + (i % 13) * 0.05 for i in range(80)]
+
+    def setUp(self):
+        from prediction import dashboard_lstm
+        self.lstm = dashboard_lstm
+        self.tmp = tempfile.mkdtemp()
+        self.base = dict(values=self.values, seq_len=8, steps=12, epochs=1, floor=1.0, cap=10.0,
+                         model_dir=self.tmp, cache_key={"days": 60})
+        self.tf_forecast = dashboard_lstm._train_and_predict({**self.base, "reuse": False})
+
+    def tearDown(self):
+        import shutil
+        self.lstm._ONNX_CACHE.clear()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def reuse(self):
+        return self.lstm.forecast_dwell(self.values, 8, 12, 1, 1.0, 10.0, model_dir=self.tmp,
+                                        reuse=True, cache_key={"days": 60})
+
+    def test_onnx_copy_gives_the_tensorflow_numbers(self):
+        import numpy as np
+        import onnxruntime as ort
+        import tensorflow as tf
+        self.assertTrue(self.lstm.load_state(self.tmp)["onnx_sha256"])
+        model = tf.keras.models.load_model(Path(self.tmp) / self.lstm.MODEL_FILE, compile=False)
+        session = ort.InferenceSession(str(Path(self.tmp) / self.lstm.ONNX_FILE), providers=["CPUExecutionProvider"])
+        x = np.random.default_rng(0).random((200, 8, 1)).astype(np.float32)
+        np.testing.assert_allclose(session.run(["y"], {"x": x})[0], model(x, training=False).numpy(), atol=1e-5)
+
+    def test_reuse_runs_onnx_in_process_without_tensorflow(self):
+        import numpy as np
+        with patch.object(self.lstm.subprocess, "Popen", side_effect=AssertionError("TensorFlow process started")):
+            onnx_forecast = self.reuse()
+        np.testing.assert_allclose(onnx_forecast, self.tf_forecast, atol=1e-4)
+
+    def test_wrong_onnx_file_falls_back_to_tensorflow(self):
+        (Path(self.tmp) / self.lstm.ONNX_FILE).write_bytes(b"not a model")
+        with patch.object(self.lstm, "_predict_onnx", wraps=self.lstm._predict_onnx) as onnx_call:
+            forecast = self.reuse()
+        self.assertEqual(onnx_call.call_count, 1)
+        for a, b in zip(forecast, self.tf_forecast):
+            self.assertAlmostEqual(a, b, places=5)
+
+    def test_model_saved_before_onnx_gets_its_copy_on_reuse(self):
+        state = self.lstm.load_state(self.tmp)
+        state.pop("onnx_sha256")
+        (Path(self.tmp) / self.lstm.STATE_FILE).write_text(json.dumps(state), encoding="utf-8")
+        (Path(self.tmp) / self.lstm.ONNX_FILE).unlink()
+        self.lstm._train_and_predict({**self.base, "reuse": True})        # TensorFlow, writes the copy
+        new = self.lstm.load_state(self.tmp)
+        self.assertTrue(new["onnx_sha256"])
+        self.assertEqual(new["trained_at"], state["trained_at"])            # still the same model
+        with patch.object(self.lstm.subprocess, "Popen", side_effect=AssertionError("TensorFlow process started")):
+            self.reuse()
+
+    def test_other_model_layouts_are_refused(self):
+        import tensorflow as tf
+        model = tf.keras.Sequential([tf.keras.layers.Input(shape=(8, 1)),
+                                     tf.keras.layers.LSTM(4, activation="relu"), tf.keras.layers.Dense(1)])
+        with self.assertRaisesRegex(ValueError, "unsupported"):
+            self.lstm.lstm_to_onnx(model)
 
 
 if __name__ == "__main__":
