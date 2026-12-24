@@ -415,11 +415,38 @@ def main():
 
     # roi_polygons: list of (name, raw_points, shapely_Polygon)
     roi_polygons = []
+    # lane_colors[i]: BGR colour of roi_polygons[i] from its optional `color:` key
+    # (a name such as orange, or '#RRGGBB'), None when not set. A lane colour is
+    # used for its outline, its labels and the dwell label of people in it; the
+    # boxes keep their status colours.
+    lane_colors = []
+    _named_colors = {
+        'orange': (0, 140, 255), 'pink': (180, 105, 255), 'cyan': (255, 255, 0),
+        'purple': (255, 100, 180), 'yellow': (0, 255, 255), 'red': (0, 0, 255),
+        'green': (0, 200, 0), 'blue': (255, 0, 0), 'white': (255, 255, 255),
+    }
+
+    def _parse_lane_color(value):
+        if value is None:
+            return None
+        text = str(value).strip().lower()
+        if text in _named_colors:
+            return _named_colors[text]
+        if text.startswith('#') and len(text) == 7:
+            try:
+                r, g, b = (int(text[i:i + 2], 16) for i in (1, 3, 5))
+                return (b, g, r)
+            except ValueError:
+                pass
+        systems_logger.warning(f'Unknown lane color {value!r} in config.yml, using the default.')
+        return None
+
     for roi in stored_config.get('rois', []):
         name = roi.get('name', f'lane{len(roi_polygons) + 1}')
         pts  = roi.get('points', [])
         if len(pts) >= 3:
             roi_polygons.append((name, pts, Polygon(np.array(pts))))
+            lane_colors.append(_parse_lane_color(roi.get('color')))
     if not roi_polygons:
         systems_logger.warning('No ROIs defined in config.yml — no detections will be tracked.')
 
@@ -693,7 +720,8 @@ def main():
 
             for lane_number, (roi_name, roi_pts, roi_zone) in enumerate(roi_polygons, start=1):
                 pts = np.array(roi_pts, dtype=np.int32)
-                cv2.polylines(img, [pts], True, (0, 255, 255), lane_outline_px, lineType=cv2.LINE_AA)
+                cv2.polylines(img, [pts], True, lane_colors[lane_number - 1] or (0, 255, 255),
+                              lane_outline_px, lineType=cv2.LINE_AA)
 
             # Get current timestamp for logging and filenames
             timestamp_str = get_datetime_str()
@@ -939,6 +967,7 @@ def main():
 
                 dwell_label = f'ID:{track_id}  {track_dur:.1f}s' if show_ids else f'{track_dur:.1f}s'
                 (tw, th), _ = cv2.getTextSize(dwell_label, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 2)
+                label_color = (lane_colors[roi_idx] if roi_idx is not None else None) or track_color
 
                 cv2.rectangle(img,
                               (label_x - 2, label_y - th - 6),
@@ -947,9 +976,9 @@ def main():
                 cv2.rectangle(img,
                               (label_x - 2, label_y - th - 6),
                               (label_x + tw + 4, label_y + 2),
-                              track_color, 1)
+                              label_color, 1)
                 cv2.putText(img, dwell_label, (label_x + 2, label_y - 3),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.55, track_color, 2, cv2.LINE_AA)
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.55, label_color, 2, cv2.LINE_AA)
 
                 if show_equipment_labels:
                     eq_label = track_equipment.get(track_id, EQUIPMENT_NONE)
@@ -975,10 +1004,12 @@ def main():
                 (tw, th), _ = cv2.getTextSize(dwell_label, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 2)
                 label_y = min(by2 + 20, img.shape[0] - 4)
                 label_x = max(bx1, 2)
+                _lane_idx = track_info["roi_idx"]
+                label_color = (lane_colors[_lane_idx] if _lane_idx is not None else None) or (255, 255, 255)
                 cv2.rectangle(img, (label_x - 2, label_y - th - 6), (label_x + tw + 4, label_y + 2), (20, 20, 20), -1)
-                cv2.rectangle(img, (label_x - 2, label_y - th - 6), (label_x + tw + 4, label_y + 2), (255, 255, 255), 1)
+                cv2.rectangle(img, (label_x - 2, label_y - th - 6), (label_x + tw + 4, label_y + 2), label_color, 1)
                 cv2.putText(img, dwell_label, (label_x + 2, label_y - 3),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 2, cv2.LINE_AA)
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.55, label_color, 2, cv2.LINE_AA)
 
             lane_snapshot_counts = dict(lane_active_counts)
             for track_info in snapshot_eligible_tracks:
@@ -1024,7 +1055,7 @@ def main():
                     (center_x - tw // 2, center_y),
                     cv2.FONT_HERSHEY_SIMPLEX,
                     lane_label_scale,
-                    (0, 255, 255),
+                    lane_colors[lane_number - 1] or (0, 255, 255),
                     label_thick,
                     cv2.LINE_AA,
                 )
@@ -1230,10 +1261,10 @@ def main():
                 if roi_name in lane_last_insert:
                     _lid, _last_dwell, _active_heads = lane_last_insert[roi_name]
                     _label = f"{roi_name}{_now}  ID={_lid}  {_last_dwell:.1f}s  heads={_active_heads}"
-                    _color = (0, 200, 255)
+                    _color = lane_colors[_roi_idx] or (0, 200, 255)
                 else:
                     _label = f"{roi_name}{_now}  --"
-                    _color = (140, 140, 140)
+                    _color = lane_colors[_roi_idx] or (140, 140, 140)
                 (_tw, _th), _ = cv2.getTextSize(_label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
                 cv2.rectangle(img, (6, _y - _th - 4), (10 + _tw, _y + 4), (20, 20, 20), -1)
                 cv2.putText(img, _label, (8, _y), cv2.FONT_HERSHEY_SIMPLEX, 0.5, _color, 1, cv2.LINE_AA)
