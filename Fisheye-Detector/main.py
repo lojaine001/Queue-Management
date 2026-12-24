@@ -423,6 +423,12 @@ def main():
     if not roi_polygons:
         systems_logger.warning('No ROIs defined in config.yml — no detections will be tracked.')
 
+    # Lane overlay size. Small lanes (a fisheye covering several tills) are hidden
+    # by the default 3 px outline and 0.7 labels. lane_label_scale: 0 hides the
+    # labels on the lanes; the per-lane panel at the bottom left then shows the counts.
+    lane_outline_px  = max(1, int(stored_config.get('lane_outline_px', 3)))
+    lane_label_scale = float(stored_config.get('lane_label_scale', 0.7))
+
     execution_provider: str = args.execution_provider
     inference_type: str = args.inference_type
     inference_type = inference_type.lower()
@@ -687,7 +693,7 @@ def main():
 
             for lane_number, (roi_name, roi_pts, roi_zone) in enumerate(roi_polygons, start=1):
                 pts = np.array(roi_pts, dtype=np.int32)
-                cv2.polylines(img, [pts], True, (0, 255, 255), 3, lineType=cv2.LINE_AA)
+                cv2.polylines(img, [pts], True, (0, 255, 255), lane_outline_px, lineType=cv2.LINE_AA)
 
             # Get current timestamp for logging and filenames
             timestamp_str = get_datetime_str()
@@ -996,15 +1002,19 @@ def main():
                     lane_last_active_ts[lane_number] = current_time
 
             for lane_number, (roi_name, roi_pts, roi_zone) in enumerate(roi_polygons, start=1):
+                if lane_label_scale <= 0:
+                    break
                 center_x = int(roi_zone.centroid.x)
                 center_y = int(roi_zone.centroid.y)
                 active_count = lane_snapshot_counts.get(lane_number - 1, 0)
                 lane_label = f"L{lane_number}: {active_count}"
-                (tw, th), _ = cv2.getTextSize(lane_label, cv2.FONT_HERSHEY_SIMPLEX, 0.7, 2)
+                label_thick = 2 if lane_label_scale >= 0.6 else 1
+                pad = max(2, round(6 * lane_label_scale / 0.7))
+                (tw, th), _ = cv2.getTextSize(lane_label, cv2.FONT_HERSHEY_SIMPLEX, lane_label_scale, label_thick)
                 cv2.rectangle(
                     img,
-                    (center_x - tw // 2 - 6, center_y - th - 6),
-                    (center_x + tw // 2 + 6, center_y + 6),
+                    (center_x - tw // 2 - pad, center_y - th - pad),
+                    (center_x + tw // 2 + pad, center_y + pad),
                     (20, 20, 20),
                     -1,
                 )
@@ -1013,9 +1023,9 @@ def main():
                     lane_label,
                     (center_x - tw // 2, center_y),
                     cv2.FONT_HERSHEY_SIMPLEX,
-                    0.7,
+                    lane_label_scale,
                     (0, 255, 255),
-                    2,
+                    label_thick,
                     cv2.LINE_AA,
                 )
 
@@ -1214,13 +1224,15 @@ def main():
             # ── Per-lane last-insert overlay (bottom-left) ────────────────────
             _line_h = 24
             _y = img.shape[0] - 10 - (len(roi_polygons) - 1) * _line_h
-            for roi_name, _, _ in roi_polygons:
+            for _roi_idx, (roi_name, _, _) in enumerate(roi_polygons):
+                # Without the on-lane labels, the live count goes in this panel.
+                _now = '' if lane_label_scale > 0 else f"  now={lane_snapshot_counts.get(_roi_idx, 0)}"
                 if roi_name in lane_last_insert:
                     _lid, _last_dwell, _active_heads = lane_last_insert[roi_name]
-                    _label = f"{roi_name}  ID={_lid}  {_last_dwell:.1f}s  heads={_active_heads}"
+                    _label = f"{roi_name}{_now}  ID={_lid}  {_last_dwell:.1f}s  heads={_active_heads}"
                     _color = (0, 200, 255)
                 else:
-                    _label = f"{roi_name}  --"
+                    _label = f"{roi_name}{_now}  --"
                     _color = (140, 140, 140)
                 (_tw, _th), _ = cv2.getTextSize(_label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
                 cv2.rectangle(img, (6, _y - _th - 4), (10 + _tw, _y + 4), (20, 20, 20), -1)
