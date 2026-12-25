@@ -22,13 +22,29 @@ import yaml
 
 # Windows: the ORT OpenVINO provider DLL needs openvino.dll from the openvino
 # package; Python does not search site-packages for it (main.py does the same).
+# Same as utils/yolo.py: add both folders, then preload the DLL chain in order.
 _dll_handles = []
+_dlls = []
 if sys.platform == 'win32':
+    import ctypes
     import importlib.util
+    dirs = {}
     for pkg, sub in (('openvino', 'libs'), ('onnxruntime', 'capi')):
         spec = importlib.util.find_spec(pkg)
-        if spec and spec.origin and (Path(spec.origin).resolve().parent / sub).is_dir():
-            _dll_handles.append(os.add_dll_directory(str(Path(spec.origin).resolve().parent / sub)))
+        if spec and spec.origin:
+            dirs[pkg] = Path(spec.origin).resolve().parent / sub
+            if dirs[pkg].is_dir():
+                _dll_handles.append(os.add_dll_directory(str(dirs[pkg])))
+    ov_libs, ort_capi = dirs.get('openvino'), dirs.get('onnxruntime')
+    for dll in ([ov_libs / 'tbb12.dll', ov_libs / 'openvino.dll', ov_libs / 'openvino_c.dll'] if ov_libs else []) + \
+               ([ort_capi / 'onnxruntime.dll', ort_capi / 'onnxruntime_providers_shared.dll'] if ort_capi else []):
+        if dll.exists():
+            try:
+                _dlls.append(ctypes.WinDLL(str(dll)))
+            except OSError as e:
+                print(f'[DLL] could not preload {dll.name}: {e}')
+    print(f'[DLL] openvino libs: {ov_libs} (exists: {bool(ov_libs and ov_libs.is_dir())}), '
+          f'preloaded {len(_dlls)} DLL(s)')
 
 import onnxruntime as ort
 
