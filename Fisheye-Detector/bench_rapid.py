@@ -11,12 +11,26 @@ OpenVINO model cache (ov_cache/), which main.py uses too.
 """
 
 import argparse
+import os
+import sys
 import time
+from pathlib import Path
 
 import cv2
 import numpy as np
-import onnxruntime as ort
 import yaml
+
+# Windows: the ORT OpenVINO provider DLL needs openvino.dll from the openvino
+# package; Python does not search site-packages for it (main.py does the same).
+_dll_handles = []
+if sys.platform == 'win32':
+    import importlib.util
+    for pkg, sub in (('openvino', 'libs'), ('onnxruntime', 'capi')):
+        spec = importlib.util.find_spec(pkg)
+        if spec and spec.origin and (Path(spec.origin).resolve().parent / sub).is_dir():
+            _dll_handles.append(os.add_dll_directory(str(Path(spec.origin).resolve().parent / sub)))
+
+import onnxruntime as ort
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--model', default='models/rapid_pL1_MWHB1024_Mar11_4000.onnx')
@@ -39,6 +53,10 @@ for device in [d.strip().upper() for d in args.devices.split(',') if d.strip()]:
                         {'device_type': device, 'precision': precision, 'cache_dir': 'ov_cache'})],
         )
         load_s = time.perf_counter() - t0
+        if sess.get_providers()[0] != 'OpenVINOExecutionProvider':
+            print(f'[INFER] {device:<4} not usable: OpenVINO provider did not load '
+                  f'(session fell back to {sess.get_providers()})')
+            continue
         inp = sess.get_inputs()[0]
         shape = [d if isinstance(d, int) and d > 0 else (1 if i == 0 else 1024)
                  for i, d in enumerate(inp.shape)]
