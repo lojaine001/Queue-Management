@@ -652,6 +652,15 @@ def main():
     track_clock = TrackClock()  # per-track age / matched-detection seconds from frame_clock
     track_last_det_id = {}   # handle for tracking new associations
     track_last_bbox = {}     # last estimated bbox per track ID
+    # Only in-lane detections reach the tracker, so a track's last hit is the last
+    # time the person was seen in a lane. With lane_hold_sec set (config.yml), a
+    # track counts in its lane only up to lane_hold_sec after that hit, and its
+    # dwell ends at that hit; without it, a track keeps counting (and its dwell
+    # keeps running) while the tracker coasts it for max_age frames after the
+    # person has left the lane.
+    track_last_lane_hit = {}
+    _hold = stored_config.get('lane_hold_sec')
+    lane_hold_sec = float(_hold) if _hold is not None else None
     prev_active_ids: set = set()
     track_equipment: dict[int, str] = {}  # track_id → equipment label (updated each frame)
     lane_last_insert: dict[str, tuple[int, float, int]] = {}  # roi_name → (track_id, dwell_seconds, active_heads_in_lane)
@@ -814,6 +823,7 @@ def main():
                 hit = curr_det_id is not None and (first_seen or curr_det_id != track_last_det_id[track_id])
                 if first_seen or hit:
                     track_last_det_id[track_id] = curr_det_id
+                    track_last_lane_hit[track_id] = current_time
                 time_elapsed = track_clock.update(track_id, obj.age, frame_clock, hit)
 
 
@@ -822,6 +832,11 @@ def main():
                     track_start_times[track_id] = current_time
 
                 track_dur = current_time - track_start_times[track_id]
+
+                # Person no longer detected in any lane: not shown, not counted.
+                if (lane_hold_sec is not None
+                        and current_time - track_last_lane_hit.get(track_id, current_time) > lane_hold_sec):
+                    continue
 
                 # Skip logging and display until track has been alive for min_delay seconds
                 if track_dur < min_delay:
@@ -885,7 +900,7 @@ def main():
                     "bbox": (bx1, by1, bx2, by2),
                     "tip": (
                         int(bx1 + (bx2 - bx1) * tip_offset),
-                        int(by2 - (by2 - by1) / 5),
+                        int(by2 - (by2 - by1) / 25),  # same point the lane test uses
                     ),
                     "head_direction": head_direction,
                     "confidence": person_conf,
@@ -1068,12 +1083,17 @@ def main():
                 if tid not in track_start_times:
                     continue
                 dead_roi   = track_roi.get(tid)
-                dead_dwell = current_time - track_start_times[tid]
+                # With lane_hold_sec, the visit ends when the person was last seen in the lane.
+                end_time   = (track_last_lane_hit.get(tid, current_time)
+                              if lane_hold_sec is not None else current_time)
+                dead_dwell = end_time - track_start_times[tid]
                 dead_bbox = track_last_bbox.get(tid)
                 lane_name = roi_polygons[dead_roi][0] if dead_roi is not None else "unknown"
                 confirmed_lane_active_count = 0
                 if dead_roi is not None:
-                    siblings = [aid for aid in active_ids_set if track_roi.get(aid) == dead_roi]
+                    siblings = [aid for aid in active_ids_set if track_roi.get(aid) == dead_roi
+                                and (lane_hold_sec is None
+                                     or current_time - track_last_lane_hit.get(aid, current_time) <= lane_hold_sec)]
                     confirmed_lane_active_count = sum(
                         1
                         for aid in siblings
@@ -1101,7 +1121,7 @@ def main():
                                 }
                             continue
                 entry_time = datetime.fromtimestamp(track_start_times[tid])
-                final_dwell = current_time - track_start_times[tid]
+                final_dwell = dead_dwell
                 
                 active_tracked_sec = track_clock.hits(tid)
 
@@ -1157,6 +1177,7 @@ def main():
                 track_roi.pop(tid, None)
                 track_clock.forget(tid)
                 track_last_det_id.pop(tid, None)
+                track_last_lane_hit.pop(tid, None)
                 track_last_bbox.pop(tid, None)
                 recent_track_outcomes.pop(tid, None)
                 track_equipment.pop(tid, None)
